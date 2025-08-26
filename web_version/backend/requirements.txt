@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+opencv-python-headless
+mediapipe
+numpy
+sqlmodel
+python-jose
+passlib[bcrypt]
+python-multipart
+pydantic

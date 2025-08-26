@@ -1,0 +1,17 @@
+# .gitignore (repo root)
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.sqlite3
+.env
+.env.local
+venv/
+.venv/
+node_modules/
+dist/
+build/
+.DS_Store
+.vscode/
+*.log
+screenshots/
