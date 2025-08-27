@@ -1,4 +1,3 @@
-# web_version/backend/app/main.py
 import os
 import time
 import io
@@ -18,30 +17,32 @@ from .models import init_db, User, Screenshot
 from passlib.context import CryptContext
 from jose import JWTError, jwt
 
-# Logging
+# Logger setup
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("vm-backend")
 
-# Config
+# Authentication & database configuration
 JWT_SECRET = os.getenv("JWT_SECRET", "change_this_dev_secret")
 JWT_ALG = "HS256"
-ACCESS_TOKEN_EXPIRE_SECONDS = 60*60*24
+ACCESS_TOKEN_EXPIRE_SECONDS = 60 * 60 * 24   # 1 day
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./db.sqlite3")
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 engine = init_db(DATABASE_URL)
 
+# FastAPI app
 app = FastAPI(title="Virtual Makeup Backend (FastAPI)")
 
+# Allowing CORS for local/dev testing (restrict in production)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # limit in production
+    allow_origins=["*"],  
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Pydantic
+# -------- Data models (API inputs) -------- #
 class RegisterIn(BaseModel):
     username: str
     password: str
@@ -50,12 +51,14 @@ class LoginIn(BaseModel):
     username: str
     password: str
 
+# -------- Password helpers -------- #
 def verify_password(plain, hashed):
     return pwd_context.verify(plain, hashed)
 
 def get_password_hash(password):
     return pwd_context.hash(password)
 
+# -------- JWT helpers -------- #
 def create_access_token(data: dict, expires_delta: int = ACCESS_TOKEN_EXPIRE_SECONDS):
     payload = data.copy()
     payload.update({"exp": time.time() + expires_delta})
@@ -71,17 +74,21 @@ def decode_token_to_username(token: str) -> Optional[str]:
     except Exception:
         return None
 
+# -------- DB helpers -------- #
 def get_user_by_username(username: str) -> Optional[User]:
     with Session(engine) as session:
         return session.exec(select(User).where(User.username == username)).first()
 
+# -------- Authentication APIs -------- #
 @app.post("/auth/register")
 def register(payload: RegisterIn):
     with Session(engine) as session:
         if session.exec(select(User).where(User.username == payload.username)).first():
             raise HTTPException(status_code=400, detail="Username exists")
         user = User(username=payload.username, hashed_password=get_password_hash(payload.password))
-        session.add(user); session.commit(); session.refresh(user)
+        session.add(user)
+        session.commit()
+        session.refresh(user)
         return {"id": user.id, "username": user.username}
 
 @app.post("/auth/login")
@@ -93,16 +100,19 @@ def login(payload: LoginIn):
         token = create_access_token({"sub": user.username})
         return {"access_token": token, "token_type": "bearer"}
 
+# -------- Health check -------- #
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
+# -------- Image snapshot API -------- #
 @app.post("/snapshot")
 async def snapshot(image: UploadFile = File(...), authorization: Optional[str] = Header(None)):
     """
-    Accepts multipart/form-data image upload. Optionally read Authorization: Bearer <token>
-    If auth token valid, saves metadata to DB.
-    Returns processed JPEG bytes (content-type image/jpeg).
+    Handles image upload (multipart/form-data).
+    - Decodes the uploaded image and applies virtual makeup.
+    - If a valid auth token is provided, saves metadata in the database and stores the image.
+    - Returns the processed image as JPEG bytes.
     """
     contents = await image.read()
     arr = np.frombuffer(contents, np.uint8)
@@ -111,7 +121,8 @@ async def snapshot(image: UploadFile = File(...), authorization: Optional[str] =
         raise HTTPException(status_code=400, detail="Could not decode image")
     processed = process_frame(bgr, style_idx=0)
     jpg = encode_image_to_bytes_jpeg(processed, quality=90)
-    # save file and metadata if token provided and valid
+
+    # Save snapshot if token provided
     if authorization:
         token = authorization.split("Bearer ")[-1] if "Bearer " in authorization else authorization
         username = decode_token_to_username(token)
@@ -125,16 +136,22 @@ async def snapshot(image: UploadFile = File(...), authorization: Optional[str] =
                     f.write(jpg)
                 with Session(engine) as session:
                     s = Screenshot(user_id=user.id, filename=fname)
-                    session.add(s); session.commit()
+                    session.add(s)
+                    session.commit()
     return Response(content=jpg, media_type="image/jpeg")
 
+# -------- WebSocket endpoint for live processing -------- #
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
     """
-    WebSocket expects JSON messages:
-    { "type": "frame", "frame": "data:image/jpeg;base64,....", "settings": { style_idx, lip, eye, brow, blush, forehead, max_width } }
-    Replies:
-    { "type": "frame", "frame": "data:image/jpeg;base64,...." }
+    WebSocket API for real-time video frames.
+    Client sends JSON messages like:
+      { "type": "frame", "frame": "data:image/jpeg;base64,...", "settings": {...} }
+
+    Server replies with:
+      { "type": "frame", "frame": "data:image/jpeg;base64,..." }
+
+    Settings can toggle features (lip, eye, brow, blush, forehead) and select style.
     """
     await ws.accept()
     logger.info("WebSocket connected")
@@ -146,21 +163,26 @@ async def websocket_endpoint(ws: WebSocket):
             if data.get("type") != "frame":
                 await ws.send_json({"type": "error", "message": "unsupported message type"})
                 continue
+
             b64 = data.get("frame")
             settings = data.get("settings", {})
             if not b64:
                 await ws.send_json({"type": "error", "message": "no frame"})
                 continue
+
             bgr = decode_base64_image(b64)
             if bgr is None:
                 await ws.send_json({"type": "error", "message": "invalid image"})
                 continue
+
+            # Downscale large frames
             max_w = int(settings.get("max_width", 640))
             h, w = bgr.shape[:2]
             if w > max_w:
                 scale = max_w / w
                 bgr = cv2.resize(bgr, (int(w * scale), int(h * scale)))
-            # parse toggles
+
+            # Extract makeup settings
             try:
                 style_idx = int(settings.get("style_idx", 0))
             except Exception:
@@ -170,7 +192,8 @@ async def websocket_endpoint(ws: WebSocket):
             brow = bool(settings.get("brow", True))
             blush = bool(settings.get("blush", True))
             forehead = bool(settings.get("forehead", True))
-            # process
+
+            # Apply processing
             processed = process_frame(bgr, style_idx, lip, eye, brow, blush, forehead)
             out_b64 = encode_image_to_base64_jpeg(processed, quality=75)
             await ws.send_json({"type": "frame", "frame": out_b64})
@@ -183,4 +206,5 @@ async def websocket_endpoint(ws: WebSocket):
         except Exception:
             pass
 
-# Run with: uvicorn app.main:app --reload
+# To run locally:
+# uvicorn app.main:app --reload

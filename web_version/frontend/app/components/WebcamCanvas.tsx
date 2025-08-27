@@ -1,4 +1,3 @@
-// web_version/frontend/app/components/WebcamCanvas.tsx
 "use client";
 import React, {
   forwardRef,
@@ -24,12 +23,14 @@ type Props = {
 
 const WebcamCanvas = forwardRef((props: Props, ref) => {
   const { wsUrl, settings } = props;
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const outRef = useRef<HTMLImageElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const connectedRef = useRef(false);
 
+  // Expose utility methods for saving/exporting frames
   useImperativeHandle(ref, () => ({
     getOriginalBlob: () =>
       new Promise<Blob | null>((resolve) => {
@@ -39,6 +40,7 @@ const WebcamCanvas = forwardRef((props: Props, ref) => {
     getProcessedDataURL: () => outRef.current?.src ?? null,
   }));
 
+  // Initialize webcam feed
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -57,14 +59,15 @@ const WebcamCanvas = forwardRef((props: Props, ref) => {
             await videoRef.current.play();
           }
         } catch (e) {
-          console.error("camera error", e);
+          console.error("Error accessing camera", e);
         }
       } else {
-        console.error("getUserMedia is not available in this environment.");
+        console.error("getUserMedia not supported in this environment.");
       }
     })();
     return () => {
       mounted = false;
+      // Clean up video stream when component unmounts
       if (videoRef.current && videoRef.current.srcObject) {
         const s = videoRef.current.srcObject as MediaStream;
         s.getTracks().forEach((t) => t.stop());
@@ -72,17 +75,21 @@ const WebcamCanvas = forwardRef((props: Props, ref) => {
     };
   }, []);
 
+  // WebSocket connection for sending/receiving frames
   useEffect(() => {
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
+
     ws.onopen = () => {
-      console.log("WS open");
+      console.log("WebSocket connected");
       connectedRef.current = true;
     };
+
     ws.onclose = () => {
-      console.log("WS closed");
+      console.log("WebSocket disconnected");
       connectedRef.current = false;
     };
+
     ws.onmessage = (ev) => {
       try {
         const data = JSON.parse(ev.data);
@@ -90,40 +97,51 @@ const WebcamCanvas = forwardRef((props: Props, ref) => {
           if (outRef.current) outRef.current.src = data.frame;
         }
       } catch (e) {
-        console.warn("ws msg parse", e);
+        console.warn("Failed to parse WebSocket message", e);
       }
     };
+
     return () => {
       ws.close();
     };
   }, [wsUrl]);
 
+  // Continuously capture video frames and send them to the server
   useEffect(() => {
     let raf = 0;
     let lastSend = 0;
+
     const sendLoop = () => {
       if (!videoRef.current || !canvasRef.current) {
         raf = requestAnimationFrame(sendLoop);
         return;
       }
+
       const vw = videoRef.current.videoWidth || 640;
       const vh = videoRef.current.videoHeight || 480;
       const targetW = settings.max_width;
       const scale = Math.min(1, targetW / vw);
       const w = Math.max(1, Math.floor(vw * scale));
       const h = Math.max(1, Math.floor(vh * scale));
+
+      // Resize canvas to match scaled frame
       canvasRef.current.width = w;
       canvasRef.current.height = h;
+
       const ctx = canvasRef.current.getContext("2d");
       if (!ctx) {
         raf = requestAnimationFrame(sendLoop);
         return;
       }
+
+      // Draw current webcam frame to canvas
       ctx.drawImage(videoRef.current, 0, 0, w, h);
+
       const now = performance.now();
       if (now - lastSend > 100) {
         lastSend = now;
-        // send as dataURL
+
+        // Encode and send frame with current settings
         const dataUrl = canvasRef.current.toDataURL("image/jpeg", 0.75);
         const payload = {
           type: "frame",
@@ -135,11 +153,12 @@ const WebcamCanvas = forwardRef((props: Props, ref) => {
             wsRef.current.send(JSON.stringify(payload));
           }
         } catch (e) {
-          // ignore send errors
+          // Ignore transient send errors
         }
       }
       raf = requestAnimationFrame(sendLoop);
     };
+
     raf = requestAnimationFrame(sendLoop);
     return () => cancelAnimationFrame(raf);
   }, [settings]);
