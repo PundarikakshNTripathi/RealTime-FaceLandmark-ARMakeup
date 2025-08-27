@@ -28,13 +28,14 @@ We provide two versions:
 Install dependencies:
 
 ```bash
+cd local_version
 pip install -r requirements.txt
 ```
 
 ### Run the program
 
 ```bash
-python main.py
+python virtual_makeup.py
 ```
 
 This opens your webcam and overlays virtual makeup in real time.
@@ -43,27 +44,34 @@ This opens your webcam and overlays virtual makeup in real time.
 
 The web version consists of a **React frontend** and a **FastAPI backend**.
 
-### Frontend Setup
-
-```bash
-cd frontend
-npm install
-npm start
-```
-
-This starts the frontend at `http://localhost:3000/`
-
 ### Backend Setup
 
+In terminal A:
+
 ```bash
-cd backend
+cd web_version/backend
+
+pip install --upgrade pip
 pip install -r requirements.txt
-uvicorn main:app --reload
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+
 ```
 
 This starts the backend API at `http://localhost:8000/`
 
 Frontend will communicate with the backend to apply makeup filters on webcam input.
+
+### Frontend Setup
+
+In terminal B:
+
+```bash
+cd web_version/frontend
+npm install
+npm run dev
+```
+
+This starts the frontend at `http://localhost:3000/`
 
 ## 🚀 Tech Stack
 
@@ -71,25 +79,23 @@ Frontend will communicate with the backend to apply makeup filters on webcam inp
 * **Image Processing:** [OpenCV](https://opencv.org/)
 * **Frontend:** React.js
 * **Backend:** FastAPI (Python)
-* **Deployment (Optional):** Vercel (Frontend), Render/Railway (Backend)
+* **Deployment ( To be added later):** Vercel (Frontend), Render/Railway (Backend)
 
 ## 📊 Features
 
 * Real-time face detection & landmark extraction
-* Virtual makeup overlays (lipstick, blush, eyeliner)
+* Virtual makeup overlays (lipstick, blush, eyeshadow etc.)
 * Works locally and online
 * Extensible modular code (easy to add new filters)
 
 ## 🧪 Future Improvements
 
-* Add more makeup styles (eyeshadow, contouring)
+* Add more makeup styles
 * WebRTC/aiortc integration for **lower latency**
 * Lightweight fine-tuned CNN integration for better adaptability
 
 ## 📄 License
 
-This project is for educational/research purposes. Modify and extend as needed.
-
----
-
-✨ Developed for academic and research demonstration purposes.
+This project is licensed under a **Research-Only License**.  
+It may be used for study and academic research, but redistribution or commercial use requires prior permission.  
+See the [LICENSE](./LICENSE) file for details.
